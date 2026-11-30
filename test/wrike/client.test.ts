@@ -293,6 +293,36 @@ describe("inbox over MCP", () => {
     expect(await client.inbox({ includeRead: true })).toHaveLength(8)
   })
 
+  const inboxCalls = () => fake.toolCalls.filter((call) => call.name === "get_my_inbox").map((call) => call.arguments as { limit: number; before?: string })
+
+  test("a long inbox comes in pages of 25, newest first, up to 100", async () => {
+    const last = fake.data.inbox.at(-1)!
+    for (let i = 1; i <= 120; i++) {
+      const ts = new Date(new Date(last.ts).getTime() - i * 60_000).toISOString().replace(/.d+Z$/, "Z")
+      fake.data.inbox.push({ ...last, notificationId: `older-${i}`, ts })
+    }
+    const entries = await client.inbox({ includeRead: true })
+    expect(entries).toHaveLength(100)
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(100)
+    expect(entries.map((entry) => entry.ts)).toEqual(entries.map((entry) => entry.ts).toSorted().reverse())
+    const calls = inboxCalls()
+    expect(calls.map((call) => call.limit)).toEqual([25, 25, 25, 25])
+    expect(calls[0]).not.toHaveProperty("before")
+    expect(calls[1]!.before).toBe(entries[24]!.ts)
+  })
+
+  test("a page over Wrike's output size limit is asked for again at half the size", async () => {
+    fake.failTool({ tool: "get_my_inbox", isError: true, text: "The tool result exceeded the maximum output size and was not returned. Retry with fewer results to fetch per request." })
+    expect(await client.inbox({ includeRead: true })).toHaveLength(8)
+    expect(inboxCalls().map((call) => call.limit)).toEqual([25, 12])
+  })
+
+  test("a single entry over the size limit is still an error", async () => {
+    fake.failTool({ tool: "get_my_inbox", isError: true, times: 10, text: "The tool result exceeded the maximum output size and was not returned." })
+    await expect(client.inbox({ includeRead: true })).rejects.toMatchObject({ error: { kind: "invalid" } })
+    expect(inboxCalls().map((call) => call.limit)).toEqual([25, 12, 6, 3, 1])
+  })
+
   test("the connection is opened once and reused", async () => {
     await client.inbox({ includeRead: false })
     await client.inbox({ includeRead: false })

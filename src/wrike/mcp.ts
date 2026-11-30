@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { z } from "zod"
 import { VERSION } from "../version"
+import type { InboxEntry } from "../domain/model"
 import type { McpClient } from "./client"
 import { WrikeFailure, type WrikeError } from "./errors"
 import { AsyncJobSchema, FormIndexSchema, FormPagesSchema, FormSearchSchema, HistorySchema, InboxSchema, SubmissionSchema, SubmitErrorSchema } from "./schemas"
@@ -26,6 +27,14 @@ const ToolResult = z.object({
 const RATE_LIMITED = /rate limit/i
 /** What `get_requestform` answered in plain text during the probe: "A server error occurred. Retry later." */
 const RETRY_LATER = /server error occurred|retry later/i
+/**
+ * The Inbox comes in pages: Wrike refuses a tool answer over its output size
+ * limit, and a busy inbox with read items and long comments passes it well
+ * before 100 entries. A page still too big is asked for again at half the size.
+ */
+const INBOX_LIMIT = 100
+const INBOX_PAGE = 25
+const TOO_BIG = /exceeded the maximum output size/i
 /** `search_requestforms` takes at most 10 forms a page. */
 const FORM_PAGE = 10
 
@@ -82,7 +91,33 @@ export function createMcpClient(options: McpOptions): McpClient {
 
   return {
     async inbox({ includeRead }) {
-      return (await call("get_my_inbox", { includeRead, limit: 100 }, InboxSchema, "Inbox")).inbox
+      const entries: InboxEntry[] = []
+      const seen = new Set<string>()
+      let before: string | undefined
+      let page = INBOX_PAGE
+      while (entries.length < INBOX_LIMIT) {
+        const limit = Math.min(page, INBOX_LIMIT - entries.length)
+        let answer
+        try {
+          answer = await call("get_my_inbox", { includeRead, limit, ...(before ? { before } : {}) }, InboxSchema, "Inbox")
+        } catch (thrown) {
+          if (limit > 1 && thrown instanceof WrikeFailure && thrown.error.kind === "invalid" && TOO_BIG.test(thrown.error.message)) {
+            page = Math.max(1, Math.floor(limit / 2))
+            continue
+          }
+          throw thrown
+        }
+        // `before` is exclusive, so an entry is never sent twice; the set only guards against a server that does.
+        for (const entry of answer.inbox) {
+          if (seen.has(entry.id)) continue
+          seen.add(entry.id)
+          entries.push(entry)
+        }
+        const oldest = answer.inbox.at(-1)
+        if (!oldest || answer.inbox.length < limit || answer.hasMore === false) break
+        before = oldest.ts
+      }
+      return entries
     },
 
     async history(item, { pageSize, pageToken }) {

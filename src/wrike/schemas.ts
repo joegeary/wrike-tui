@@ -305,7 +305,7 @@ const InboxEntrySchema = z
     }
   })
 
-export const InboxSchema = z.object({ inbox: z.array(InboxEntrySchema) })
+export const InboxSchema = z.object({ inbox: z.array(InboxEntrySchema), hasMore: z.boolean().optional() })
 
 /** Wrike's times as the rest of the app writes them: ISO in UTC, to the second. A time without a zone is UTC. Null for one that is not a time. */
 function isoTime(raw: string | number): string | null {
