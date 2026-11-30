@@ -564,8 +564,8 @@ export function createFakeWrike(options: FakeOptions): FakeWrike {
         if (message.params?.name !== "get_my_inbox") {
           return result({ isError: true, content: [{ type: "text", text: `Unknown tool ${message.params?.name}` }] })
         }
-        const inboxArgs = args as { includeRead?: boolean; limit?: number }
-        const matched = data.inbox.filter((entry) => inboxArgs.includeRead || entry.isUnread)
+        const inboxArgs = args as { includeRead?: boolean; limit?: number; before?: string }
+        const matched = data.inbox.filter((entry) => (inboxArgs.includeRead || entry.isUnread) && (!inboxArgs.before || entry.ts < inboxArgs.before))
         const inbox = matched.slice(0, inboxArgs.limit ?? 50)
         const body = { inbox, returned: inbox.length, matched: matched.length, hasMore: inbox.length < matched.length }
         return result({ content: [{ type: "text", text: JSON.stringify(body) }] })
