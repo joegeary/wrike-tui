@@ -36,7 +36,10 @@ match. They run the new binary once before it replaces anything, so a binary
 that cannot run on your machine is never installed.
 
 `install.sh` puts the binary in `~/.local/bin`, and `install.ps1` puts it in
-`%LOCALAPPDATA%\Programs\wrike-tui`. `INSTALL_DIR` moves either:
+`%LOCALAPPDATA%\Programs\wrike-tui` and adds that folder to your user `PATH`
+when it isn't there (set `NO_MODIFY_PATH=1` to only be told how). Reopen a
+terminal, or an app such as Herdr, that was open before. `INSTALL_DIR` moves
+either:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/joegeary/wrike-tui/main/install.sh | INSTALL_DIR="$HOME/bin" sh

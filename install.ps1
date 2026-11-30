@@ -5,6 +5,7 @@
 # INSTALL_DIR moves where the binary lands, and defaults to
 # $env:LOCALAPPDATA\Programs\wrike-tui.
 # VERSION pins a release, as v0.2.0, and defaults to the latest.
+# The install folder goes on your user PATH when it isn't there. NO_MODIFY_PATH=1 only says how instead.
 #
 # `wrike-tui update` on Windows runs this script with both set, so it also
 # replaces a wrike-tui.exe that is running: Windows will not overwrite a
@@ -157,13 +158,30 @@ function Install-WrikeTui {
 		Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 	}
 
-	$paths = $env:PATH -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
-	if ($installDir.TrimEnd('\') -notin $paths) {
-		Write-Host ''
-		Write-Host "$installDir is not on your PATH. Add it for your user:"
-		Write-Host "    [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + `";$installDir`", 'User')"
-		Write-Host 'Then open a new terminal.'
-	} else {
+	# The folder goes on the user's PATH as saved for new terminals (the registry), not only this session's: a terminal
+	# opened later, or an app that runs wrike-tui by name, reads that one. This session gets it too.
+	$want = $installDir.TrimEnd('\')
+	$split = { param($p) @(if ($p) { $p -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') } }) }
+	$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+	$saved = (& $split $userPath) + (& $split ([Environment]::GetEnvironmentVariable('Path', 'Machine')))
+	if ($want -notin $saved) {
+		if ($env:NO_MODIFY_PATH) {
+			Write-Host ''
+			Write-Host "$installDir is not on your PATH. Add it for your user:"
+			Write-Host "    [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + `";$installDir`", 'User')"
+			Write-Host 'Then open a new terminal.'
+		} else {
+			$joined = if ($userPath) { $userPath.TrimEnd(';') + ';' + $installDir } else { $installDir }
+			[Environment]::SetEnvironmentVariable('Path', $joined, 'User')
+			Write-Host ''
+			Write-Host "Added $installDir to your PATH. Terminals and apps opened from now on find wrike-tui;"
+			Write-Host 'one already open needs reopening.'
+		}
+	}
+	if ($want -notin (& $split $env:PATH) -and -not $env:NO_MODIFY_PATH) {
+		$env:PATH = $env:PATH.TrimEnd(';') + ';' + $installDir
+	}
+	if ($want -in (& $split $env:PATH)) {
 		$found = Get-Command 'wrike-tui' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 		if ($found -and $found.Path -ne $target) {
 			Write-Host ''
