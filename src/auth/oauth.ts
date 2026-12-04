@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import { WrikeFailure } from "../wrike/errors"
 import type { Fetch, TokenProvider } from "../wrike/transport"
+import { noLock, type RefreshLock } from "./refresh-lock"
 import { decodeLogin, encodeLogin, type LoginApp, type OAuthLogin, type TokenStore } from "./token"
 
 /** Wrike's OAuth 2.0 endpoints. Both the code exchange and the refresh post to the same token URL. */
@@ -114,17 +115,22 @@ export type OAuthProviderOptions = {
   app(which: LoginApp): Promise<OAuthApp | null>
   fetch?: Fetch
   now?: () => number
+  /** Keeps other wrike-tui processes from renewing the same login at the same time. */
+  lock?: RefreshLock
 }
 
 export type OAuthProvider = TokenProvider & { login(): OAuthLogin }
 
 /**
  * Hands out the access token and renews it when it runs out or Wrike answers
- * 401. One refresh runs at a time and every caller waits for it. A refused
- * refresh ends the login: every later call fails with `expired` at once.
+ * 401. One refresh runs at a time, in this process under `renewing` and across
+ * processes under `lock`, and every caller waits for it. A refused refresh
+ * ends the login unless another process renewed it meanwhile: every later
+ * call fails with `expired` at once.
  */
 export function oauthProvider(options: OAuthProviderOptions): OAuthProvider {
   const now = options.now ?? Date.now
+  const lock = options.lock ?? noLock
   let login = options.login
   /** True once this process renewed `login`, so a 401 on it is a refusal and not a stale token. */
   let renewedHere = false
@@ -141,21 +147,30 @@ export function oauthProvider(options: OAuthProviderOptions): OAuthProvider {
     if (found && found.refreshToken !== login.refreshToken) login = found
   }
 
+  async function renewedElsewhere(stale: string): Promise<string | null> {
+    await adoptStored()
+    return login.accessToken !== stale && fresh(login) ? login.accessToken : null
+  }
+
   async function refresh(stale: string): Promise<string> {
     if (ended) throw ended
-    await adoptStored()
-    if (login.accessToken !== stale && fresh(login)) return login.accessToken
-    const app = await options.app(login.app)
-    const answer = app ? await refreshLogin(app, login, options.fetch ?? fetch, now()) : null
-    if (!answer?.ok) {
-      ended = new WrikeFailure({ kind: !app && login.app === "shared" ? "no_shared_app" : "expired" })
-      throw ended
-    }
-    login = answer.login
-    renewedHere = true
-    // A keyring that will not take the new tokens still leaves them working for this run.
-    await options.store.set(encodeLogin(login)).catch(() => {})
-    return login.accessToken
+    return lock(async () => {
+      const adopted = await renewedElsewhere(stale)
+      if (adopted) return adopted
+      const app = await options.app(login.app)
+      const answer = app ? await refreshLogin(app, login, options.fetch ?? fetch, now()) : null
+      if (!answer?.ok) {
+        const renewedWithoutLock = await renewedElsewhere(stale)
+        if (renewedWithoutLock) return renewedWithoutLock
+        ended = new WrikeFailure({ kind: !app && login.app === "shared" ? "no_shared_app" : "expired" })
+        throw ended
+      }
+      login = answer.login
+      renewedHere = true
+      // A keyring that will not take the new tokens still leaves them working for this run.
+      await options.store.set(encodeLogin(login)).catch(() => {})
+      return login.accessToken
+    })
   }
 
   function refreshOnce(stale: string): Promise<string> {

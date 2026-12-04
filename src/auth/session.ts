@@ -5,17 +5,21 @@ import { createTransport, fixedToken, type Fetch, type TokenProvider } from "../
 import { candidateBases, endpointsFor, isReadOnly, type Endpoints, type Env } from "./config"
 import { oauthProvider, type OAuthApp } from "./oauth"
 import { readProfile, type Profile } from "./profile"
+import { fileLock, refreshLockPath, type RefreshLock } from "./refresh-lock"
 import { resolveToken, type LoginApp, type ResolvedToken, type TokenStore } from "./token"
 
 /** `auth` is what REST and MCP ask for the token, so an OAuth login renews itself under them. */
 export type Session = { token: ResolvedToken; auth: TokenProvider; profile: Profile; endpoints: Endpoints }
 
-/** What an OAuth login needs to renew itself: the keyring entry it lives in and the credentials of the app it signed in through. */
-export type Renewal = { store: TokenStore; app(which: LoginApp): Promise<OAuthApp | null> }
+/**
+ * What an OAuth login needs to renew itself: the keyring entry it lives in, the
+ * credentials of the app it signed in through and the lock other processes renew under.
+ */
+export type Renewal = { store: TokenStore; app(which: LoginApp): Promise<OAuthApp | null>; lock: RefreshLock }
 
 export function tokenProvider(token: ResolvedToken, renewal: Renewal, fetch?: Fetch): TokenProvider {
   if (token.kind === "permanent") return fixedToken(token.token)
-  return oauthProvider({ login: token.login, store: renewal.store, app: renewal.app, fetch })
+  return oauthProvider({ login: token.login, store: renewal.store, app: renewal.app, lock: renewal.lock, fetch })
 }
 
 /**
@@ -42,11 +46,14 @@ export async function probe(token: string, env: Env, fetch?: Fetch): Promise<Pro
 export async function loadSession(env: Env, store: TokenStore, fetch?: Fetch, app: Renewal["app"] = async () => null): Promise<Session | null> {
   const token = await resolveToken(env, store)
   if (!token) return null
-  const auth = tokenProvider(token, { store, app }, fetch)
+  const auth = tokenProvider(token, { store, app, lock: renewalLock(env) }, fetch)
   const stored = token.source === "keyring" ? await readProfile(env) : null
   const profile = stored ?? (await probe(await auth.current(), oauthHost(env, token), fetch))
   return { token, auth, profile, endpoints: endpointsFor(env, profile.host) }
 }
+
+/** The lock every wrike-tui process that uses this config folder renews under. */
+export const renewalLock = (env: Env) => fileLock(refreshLockPath(env))
 
 /** An OAuth login knows its data center, so the probe goes straight there. */
 export function oauthHost(env: Env, token: ResolvedToken): Env {
