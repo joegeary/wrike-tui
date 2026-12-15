@@ -2,7 +2,7 @@ import { buildKeymap } from "../app/keymap"
 import type { Env } from "../auth/config"
 import { oauthProvider, type OAuthApp } from "../auth/oauth"
 import { deleteProfile, readProfile, writeProfile } from "../auth/profile"
-import { loadSession, oauthHost, probe, sessionClient, type Session } from "../auth/session"
+import { loadSession, oauthHost, probe, renewalLock, sessionClient, type Session } from "../auth/session"
 import { resolveToken, type TokenStore } from "../auth/token"
 import { loadOAuthSettings } from "../persist/oauth"
 import { createPersistence, persistencePaths } from "../persist/persistence"
@@ -143,7 +143,7 @@ async function status(io: Io): Promise<number> {
   if (!token) return io.err(NOT_LOGGED_IN), 1
   const source = token.source === "env" ? "WRIKE_TOKEN" : "the OS keyring"
   // Asking an OAuth login for its token renews it first when it ran out.
-  const provider = token.kind === "oauth" ? oauthProvider({ login: token.login, store: io.tokens, app: renewalApp(io), fetch: io.fetch }) : null
+  const provider = token.kind === "oauth" ? oauthProvider({ login: token.login, store: io.tokens, app: renewalApp(io), lock: renewalLock(io.env), fetch: io.fetch }) : null
   try {
     const current = provider ? await provider.current() : token.token
     const profile = await probe(current, oauthHost(io.env, token), io.fetch)
