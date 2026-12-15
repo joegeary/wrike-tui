@@ -51,9 +51,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # setup-bun caches bun.exe by a path relative to the workspace, and the Windows runners moved
+      # their workspace from C: to D:, so a restored cache puts bun.exe on the wrong drive (oven-sh/setup-bun#198).
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
+          no-cache: true
       - run: bun install --frozen-lockfile
       - name: Build
         run: WRIKE_TUI_VERSION=0.0.0-ci bun run build

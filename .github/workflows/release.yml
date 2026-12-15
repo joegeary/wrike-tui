@@ -35,9 +35,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      # A cached bun lands on the wrong drive once a Windows runner moves its workspace (oven-sh/setup-bun#198).
+      # A release is rare enough to download bun every time.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
+          no-cache: true
       - run: bun install --frozen-lockfile
       # Only this step sees the shared app's credentials. CI builds go without, and so have no shared app.
       - name: Build
