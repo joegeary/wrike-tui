@@ -19,15 +19,15 @@
   "dependencies": {
     "@mixmark-io/domino": "2.3.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@opentui/core": "0.9.17",
-    "@opentui/react": "0.9.17",
-    "marked": "18.4.1",
+    "@opentui/core": "0.9.18",
+    "@opentui/react": "0.9.18",
+    "marked": "18.4.2",
     "react": "19.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "typescript": "7.0.2"
   }
 }
